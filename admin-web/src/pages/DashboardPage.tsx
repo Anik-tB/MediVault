@@ -1,290 +1,72 @@
-import { useEffect, useState } from 'react';
-import { getDashboard } from '../services/api';
-import type { AdminDashboard } from '../types';
-import { formatDate, formatTime, LoadingState, orderBadge } from '../components/ui';
-import { Shield, Sparkles, TrendingUp, AlertTriangle } from 'lucide-react';
+import { useState } from 'react';
+import { CalendarClock, FileText, PackageX, ShoppingCart } from 'lucide-react';
+import type { PageProps } from '../App';
+import { get } from '../api';
+import type { Dashboard } from '../types';
+import { Badge, day, Empty, Loading, OrderBadge, taka, time, useLoad } from '../ui';
 
-export function DashboardPage({ onJump }: { onJump: (page: 'inventory' | 'orders' | 'prescriptions') => void }) {
-  const [data, setData] = useState<AdminDashboard | null>(null);
-  const [error, setError] = useState('');
-  const [activeTooltip, setActiveTooltip] = useState<{ x: number; y: number; day: string; orders: number; prescriptions: number } | null>(null);
-
-  useEffect(() => {
-    let mounted = true;
-    getDashboard()
-      .then((response) => mounted && setData(response))
-      .catch((err) => mounted && setError(err instanceof Error ? err.message : 'Unable to load dashboard'));
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  if (error) return <div className="error-box">{error}</div>;
-  if (!data) return <LoadingState label="Loading dashboard..." />;
-
-  const maxValue = Math.max(...data.weeklyActivity.map((item) => Math.max(item.orders, item.prescriptions)), 1);
-  const yAxisSteps = 4;
-  const stepValue = Math.ceil(maxValue / yAxisSteps) || 1;
-  const chartMax = stepValue * yAxisSteps;
-  const yAxisLabels = Array.from({ length: yAxisSteps + 1 }, (_, i) => i * stepValue).reverse();
-
-  const topSellingData = data.topSellingMedicines || [];
-  const topSellingMax = Math.max(...topSellingData.map(m => m.soldQuantity), 1);
-
-  // SVG dimensions
-  const width = 600;
-  const height = 200;
-  const paddingX = 40;
-  const paddingY = 20;
-
-  // Calculate coordinates for SVG area/line chart
-  const pointsOrders = data.weeklyActivity.map((item, index) => ({
-    x: paddingX + ((width - paddingX * 2) / (data.weeklyActivity.length - 1)) * index,
-    y: height - paddingY - (item.orders / chartMax) * (height - paddingY * 2),
-    day: item.day,
-    orders: item.orders,
-    prescriptions: item.prescriptions
-  }));
-
-  const pointsPrescriptions = data.weeklyActivity.map((item, index) => ({
-    x: paddingX + ((width - paddingX * 2) / (data.weeklyActivity.length - 1)) * index,
-    y: height - paddingY - (item.prescriptions / chartMax) * (height - paddingY * 2),
-    day: item.day,
-    orders: item.orders,
-    prescriptions: item.prescriptions
-  }));
-
-  // Format line paths
-  const pathOrders = pointsOrders.reduce((acc, p, i) => i === 0 ? `M ${p.x} ${p.y}` : `${acc} L ${p.x} ${p.y}`, '');
-  const areaOrders = pointsOrders.length > 0 ? `${pathOrders} L ${pointsOrders[pointsOrders.length - 1].x} ${height - paddingY} L ${pointsOrders[0].x} ${height - paddingY} Z` : '';
-
-  const pathPres = pointsPrescriptions.reduce((acc, p, i) => i === 0 ? `M ${p.x} ${p.y}` : `${acc} L ${p.x} ${p.y}`, '');
-  const areaPres = pointsPrescriptions.length > 0 ? `${pathPres} L ${pointsPrescriptions[pointsPrescriptions.length - 1].x} ${height - paddingY} L ${pointsPrescriptions[0].x} ${height - paddingY} Z` : '';
-
-  const statCards = [
-    { icon: <Sparkles size={20} color="var(--primary)" />, value: data.summary.totalMedicines, label: 'Total Medicines', desc: 'Catalog size' },
-    { icon: <TrendingUp size={20} color="#0891b2" />, value: data.summary.weeklyOrders, label: 'Weekly Orders', desc: 'Active reservations' },
-    { icon: <AlertTriangle size={20} color="var(--warning)" />, value: data.summary.lowStockAlerts, label: 'Low Stock Alerts', desc: 'Reorder suggested' },
-    { icon: <Shield size={20} color="var(--danger)" />, value: data.summary.expiringSoon, label: 'Expiring Soon', desc: 'Within 90 days' },
-  ];
-
+const SERIES = [['orders', 'Orders', 'var(--series-1)'], ['prescriptions', 'Prescriptions', 'var(--series-2)']] as const;
+function Activity({ days }: { days: Dashboard['days'] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const top = Math.max(4, ...days.map((d) => Math.max(d.orders, d.prescriptions))), step = Math.ceil(top / 4), max = step * 4;
+  const W = 640, H = 210, L = 30, B = 24, slot = (W - L) / days.length, bar = Math.min(14, slot / 2 - 4), y = (v: number) => 8 + (H - B - 8) * (1 - v / max);
+  const label = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   return (
     <>
-      <section className="stats-grid">
-        {statCards.map((card) => (
-          <article className="card stat-card" key={card.label} style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-            <div className="stat-icon" style={{ background: 'var(--surface-muted)', borderRadius: '12px', padding: '12px' }}>{card.icon}</div>
-            <div>
-              <p className="stat-value" style={{ fontSize: '24px', fontWeight: 850, margin: 0 }}>{card.value}</p>
-              <p className="stat-label" style={{ fontSize: '13px', color: 'var(--muted)', margin: '4px 0 0', fontWeight: 600 }}>{card.label}</p>
-              <small style={{ fontSize: '11px', color: 'var(--soft)' }}>{card.desc}</small>
-            </div>
-          </article>
-        ))}
+      <div className="legend">{SERIES.map(([key, name, color]) => <span key={key}><i className="swatch" style={{ background: color }} />{name}</span>)}</div>
+      <div className="chart-box" onMouseLeave={() => setHover(null)}>
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Orders and prescriptions per day in the last 14 days; the table below has the numbers">
+          {[0, 1, 2, 3, 4].map((i) => <g key={i}><line x1={L} x2={W} y1={y(i * step)} y2={y(i * step)} stroke="var(--border)" /><text x={L - 6} y={y(i * step) + 4} textAnchor="end" fontSize="11" fill="var(--soft)">{i * step}</text></g>)}
+          {days.map((d, i) => {
+            const x = L + slot * i + slot / 2;
+            return (
+              <g key={d.day} onMouseEnter={() => setHover(i)}>
+                <rect x={L + slot * i} y={0} width={slot} height={H} fill={hover === i ? 'var(--surface-muted)' : 'transparent'} opacity="0.6" />
+                {SERIES.map(([key, , color], n) => { const h = y(0) - y(d[key]), r = Math.min(4, h); return h ? <path key={key} fill={color} d={`M${x + (n ? 1 : -bar - 1)} ${y(0)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${bar - 2 * r}q${r} 0 ${r} ${r}v${h - r}z`} /> : null; })}
+                {i % 2 === days.length % 2 ? null : <text x={x} y={H - 6} textAnchor="middle" fontSize="11" fill="var(--soft)">{label(d.day)}</text>}
+              </g>
+            );
+          })}
+        </svg>
+        {hover !== null ? <div className="chart-tip" style={{ left: `${Math.min(88, Math.max(12, ((L + slot * (hover + 0.5)) / W) * 100))}%` }}><strong>{label(days[hover].day)}</strong><br />{days[hover].orders} orders · {days[hover].prescriptions} prescriptions</div> : null}
+      </div>
+      <details><summary className="card-subtitle">Show as table</summary><table className="table small"><thead><tr><th>Day</th><th className="num">Orders</th><th className="num">Prescriptions</th></tr></thead><tbody>{days.map((d) => <tr key={d.day}><td>{label(d.day)}</td><td className="num">{d.orders}</td><td className="num">{d.prescriptions}</td></tr>)}</tbody></table></details>
+    </>
+  );
+}
+export function DashboardPage({ go }: PageProps) {
+  const { data, error } = useLoad(() => get<Dashboard>('/dashboard'), '');
+  if (!data) return error ? <div className="error-box">{error}</div> : <Loading />;
+  const s = data.summary, most = Math.max(1, ...data.top.map((t) => t.sold));
+  const tiles = [
+    [ShoppingCart, s.pending, 'New orders', `${s.preparing} in work, ${s.ready} ready`, 'orders'], [FileText, s.prescriptions, 'Prescriptions to review', 'Orders wait for them', 'prescriptions'],
+    [PackageX, s.lowStock, 'Medicines running low', `of ${s.medicines} in the list`, 'inventory'], [CalendarClock, s.expiring, 'Batches near expiry', 'Within 90 days or past', 'inventory'],
+  ] as const;
+  return (
+    <div className="stack">
+      <section className="stats-grid" style={{ margin: 0 }}>
+        {tiles.map(([Icon, value, label, hint, page]) => <button type="button" className="card stat-card stat-link" key={label} onClick={() => go(page)}><span className="stat-icon"><Icon size={20} /></span><span><span className="stat-value" style={{ display: 'block' }}>{value}</span><span className="stat-label">{label}</span><br /><small style={{ color: 'var(--soft)' }}>{hint}</small></span></button>)}
       </section>
-
       <section className="dashboard-grid">
+        <article className="card"><h2>Last 14 days</h2><p className="card-subtitle">Handed over this month: {taka(s.monthTotal)}</p><Activity days={data.days} /></article>
         <article className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, marginBottom: 16 }}>
-            <div>
-              <h2>Weekly Activity</h2>
-              <p className="card-subtitle">Orders and prescriptions this week</p>
-            </div>
-            <div style={{ display: 'flex', gap: 24, textAlign: 'right', paddingRight: 8 }}>
-              <div>
-                <div style={{ fontSize: 24, fontWeight: 850, color: 'var(--primary)', lineHeight: 1 }}>{data.summary.weeklyOrders}</div>
-                <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 750, marginTop: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Total Orders</div>
-              </div>
-              <div>
-                <div style={{ fontSize: 24, fontWeight: 850, color: '#0891b2', lineHeight: 1 }}>{data.summary.weeklyPrescriptions}</div>
-                <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 750, marginTop: 6, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Total Rx</div>
-              </div>
-            </div>
-          </div>
-          
-          <div className="chart-container" style={{ position: 'relative', marginTop: 12 }}>
-            <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 'auto', overflow: 'visible' }}>
-              {/* Gradients definition */}
-              <defs>
-                <linearGradient id="orders-grad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.15" />
-                  <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.00" />
-                </linearGradient>
-                <linearGradient id="pres-grad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#0891b2" stopOpacity="0.15" />
-                  <stop offset="100%" stopColor="#0891b2" stopOpacity="0.00" />
-                </linearGradient>
-              </defs>
-
-              {/* Grid Lines */}
-              {yAxisLabels.map((val) => {
-                const y = height - paddingY - (val / chartMax) * (height - paddingY * 2);
-                return (
-                  <g key={val}>
-                    <line x1={paddingX} y1={y} x2={width - paddingX} y2={y} stroke="#e2e8f0" strokeDasharray="3,3" strokeWidth={1} />
-                    <text x={paddingX - 10} y={y + 4} textAnchor="end" style={{ fontSize: 10, fill: '#64748b', fontWeight: 650 }}>{val}</text>
-                  </g>
-                );
-              })}
-              
-              {/* Day Labels */}
-              {pointsOrders.map((p, idx) => (
-                <text key={idx} x={p.x} y={height - 2} textAnchor="middle" style={{ fontSize: 10, fill: '#64748b', fontWeight: 650 }}>{p.day}</text>
-              ))}
-
-              {/* Shaded Areas */}
-              {areaOrders && <path d={areaOrders} fill="url(#orders-grad)" />}
-              {areaPres && <path d={areaPres} fill="url(#pres-grad)" />}
-
-              {/* Lines */}
-              {pathOrders && <path d={pathOrders} fill="none" stroke="var(--primary)" strokeWidth={2.5} strokeLinecap="round" />}
-              {pathPres && <path d={pathPres} fill="none" stroke="#0891b2" strokeWidth={2.5} strokeLinecap="round" />}
-
-              {/* Interactive Dots */}
-              {pointsOrders.map((p, idx) => (
-                <circle 
-                  key={`ord-dot-${idx}`} 
-                  cx={p.x} 
-                  cy={p.y} 
-                  r={activeTooltip?.day === p.day ? 6 : 4} 
-                  fill="var(--primary)" 
-                  stroke="#ffffff" 
-                  strokeWidth={2}
-                  style={{ cursor: 'pointer', transition: 'r 0.1s' }}
-                  onMouseEnter={() => setActiveTooltip(p)}
-                  onMouseLeave={() => setActiveTooltip(null)}
-                />
-              ))}
-              {pointsPrescriptions.map((p, idx) => (
-                <circle 
-                  key={`pres-dot-${idx}`} 
-                  cx={p.x} 
-                  cy={p.y} 
-                  r={activeTooltip?.day === p.day ? 6 : 4} 
-                  fill="#0891b2" 
-                  stroke="#ffffff" 
-                  strokeWidth={2}
-                  style={{ cursor: 'pointer', transition: 'r 0.1s' }}
-                  onMouseEnter={() => setActiveTooltip(p)}
-                  onMouseLeave={() => setActiveTooltip(null)}
-                />
-              ))}
-            </svg>
-            
-            {/* Tooltip Overlay */}
-            {activeTooltip && (
-              <div style={{
-                position: 'absolute',
-                left: `${(activeTooltip.x / width) * 100}%`,
-                top: `${(activeTooltip.y / height) * 100 - 32}%`,
-                transform: 'translateX(-50%)',
-                background: '#0f172a',
-                color: '#ffffff',
-                padding: '6px 10px',
-                borderRadius: '6px',
-                fontSize: '11px',
-                pointerEvents: 'none',
-                boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-                zIndex: 10,
-                whiteSpace: 'nowrap'
-              }}>
-                <div style={{ fontWeight: 'bold', marginBottom: '2px' }}>{activeTooltip.day}</div>
-                <div>Orders: {activeTooltip.orders}</div>
-                <div>Rx Checked: {activeTooltip.prescriptions}</div>
-              </div>
-            )}
-          </div>
-          
-          <div className="legend" style={{ marginTop: 16 }}>
-            <span><i className="dot" style={{ backgroundColor: 'var(--primary)' }} />Orders</span>
-            <span><i className="dot secondary" style={{ backgroundColor: '#0891b2' }} />Prescriptions</span>
+          <h2>Stock to look at</h2><p className="card-subtitle">Low, expired or expiring soon</p>
+          <div className="list-stack">
+            {data.alerts.length ? null : <p className="card-subtitle">Everything is fine.</p>}
+            {data.alerts.map((a) => <div className="alert-row" key={a.id} style={{ padding: 12 }}><div><button className="link" type="button" onClick={() => go('inventory', a.name)}>{a.name}</button><small style={{ display: 'block', color: 'var(--soft)' }}>{a.expired ? `${a.expired} expired on the shelf` : a.nextExpiry ? `Next expiry ${day(a.nextExpiry)}` : 'No packs'}</small></div><Badge tone={a.stock < 1 || a.expired ? 'danger' : 'warning'}>{a.stock} left</Badge></div>)}
           </div>
         </article>
-
-        <aside className="card">
-          <h2>Stock Alerts</h2>
-          <p className="card-subtitle">Medicines needing attention</p>
-          <div className="list-stack">
-            {data.stockAlerts.length === 0 ? <p className="card-subtitle">No stock alerts right now.</p> : null}
-            {data.stockAlerts.map((medicine) => (
-              <div className="alert-row" key={medicine.id}>
-                <div>
-                  <strong>{medicine.name}</strong>
-                  <p className="card-subtitle">{medicine.category} · Expires {formatDate(medicine.expiryDate)}</p>
-                </div>
-                <span className={`badge ${medicine.stock === 0 ? 'danger' : 'warning'}`}>{medicine.stock} left</span>
-              </div>
-            ))}
-          </div>
-          <div className="row-actions" style={{ marginTop: 18 }}>
-            <button className="primary-button" type="button" onClick={() => onJump('inventory')}>Manage Inventory</button>
-            <button className="soft-button" type="button" onClick={() => onJump('orders')}>{data.summary.pendingOrders} pending orders</button>
-            <button className="soft-button" type="button" onClick={() => onJump('prescriptions')}>{data.summary.pendingPrescriptions} pending Rx</button>
-          </div>
-        </aside>
       </section>
-
-      {topSellingData.length > 0 && (
-        <section className="card" style={{ marginTop: 20 }}>
-          <div>
-            <h2>Top Selling Medicines</h2>
-            <p className="card-subtitle">Most frequently purchased medicines</p>
-          </div>
-          <div style={{ display: 'grid', gap: '16px', marginTop: '24px' }}>
-            {topSellingData.map((item) => {
-              const percent = (item.soldQuantity / topSellingMax) * 100;
-              return (
-                <div key={item.name} style={{ display: 'grid', gridTemplateColumns: '150px 1fr 50px', alignItems: 'center', gap: '16px' }}>
-                  <span style={{ fontSize: '13px', fontWeight: 650, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={item.name}>{item.name}</span>
-                  <div style={{ height: '8px', background: 'var(--border-soft)', borderRadius: '4px', overflow: 'hidden' }}>
-                    <div style={{ width: `${percent}%`, height: '100%', background: 'linear-gradient(90deg, var(--primary) 0%, #0891b2 100%)', borderRadius: '4px' }} />
-                  </div>
-                  <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--muted)', textAlign: 'right' }}>{item.soldQuantity}</span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      <section className="card" style={{ marginTop: 20 }}>
-        <div className="modal-header">
-          <div>
-            <h2>Recent Orders</h2>
-            <p className="card-subtitle">Latest patient reservations</p>
-          </div>
-          <button className="ghost-button" type="button" onClick={() => onJump('orders')}>View all</button>
-        </div>
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Order ID</th>
-                <th>Patient</th>
-                <th>Medicines</th>
-                <th>Date</th>
-                <th>Pickup</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.recentOrders.map((order) => (
-                <tr key={order.id}>
-                  <td><strong>{order.displayId}</strong></td>
-                  <td>
-                    <strong>{order.patientName}</strong>
-                    <p className="card-subtitle">{order.patientEmail}</p>
-                  </td>
-                  <td>{order.medicines}</td>
-                  <td>{formatDate(order.createdAt)}</td>
-                  <td>{formatTime(order.pickupTime)}</td>
-                  <td>{orderBadge(order.status)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <section className="dashboard-grid">
+        <article className="card">
+          <h2>Next orders</h2><p className="card-subtitle">Oldest first</p>
+          {data.waiting.length ? <div className="table-wrap"><table className="table small"><thead><tr><th>Order</th><th>Patient</th><th>Medicines</th><th>Status</th></tr></thead><tbody>{data.waiting.map((o) => <tr key={o.id}><td><button className="link" type="button" onClick={() => go('orders', o.displayId)}>{o.displayId}</button><small>{time(o.createdAt)}</small></td><td>{o.patientName}</td><td>{o.items.map((i) => `${i.name} × ${i.quantity}`).join(', ') || '–'}</td><td><OrderBadge status={o.status} label={o.statusLabel} /></td></tr>)}</tbody></table></div> : <Empty title="No order is waiting" />}
+        </article>
+        <article className="card">
+          <h2>Most handed over</h2><p className="card-subtitle">Packs in the last 90 days</p>
+          {data.top.length ? <ul className="bars">{data.top.map((t) => <li key={t.name}><span>{t.name}</span><span className="track"><span className="fill" style={{ display: 'block', width: `${(t.sold / most) * 100}%` }} /></span><strong>{t.sold}</strong></li>)}</ul> : <p className="card-subtitle">Nothing handed over yet.</p>}
+        </article>
       </section>
-    </>
+    </div>
   );
 }

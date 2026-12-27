@@ -52,3 +52,11 @@ android/
 .firebase/
 firebase-debug.log*
 ui-debug.log*
+
+# Private data and local builds
+storage/
+uploads/
+*.tsbuildinfo
+serviceAccountKey*.json
+*service-account*.json
+!.env.example

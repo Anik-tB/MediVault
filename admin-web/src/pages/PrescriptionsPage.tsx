@@ -1,182 +1,84 @@
 import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
-import { approvePrescription, getPrescriptions, rejectPrescription } from '../services/api';
-import type { Prescription, PrescriptionListResponse, RxStatus } from '../types';
-import { formatDate, LoadingState, Modal, prescriptionBadge } from '../components/ui';
+import { Plus, Trash2 } from 'lucide-react';
+import type { PageProps } from '../App';
+import { errorText, file, get, patch, post } from '../api';
+import type { Cover, Prescription } from '../types';
+import { Action, day, Empty, Field, inDays, Loading, Modal, RxBadge, Tabs, time, useLoad } from '../ui';
 
-const statusOptions: { label: string; value: '' | RxStatus }[] = [
-  { label: 'All', value: '' },
-  { label: 'Pending', value: 'pending' },
-  { label: 'Approved', value: 'approved' },
-  { label: 'Rejected', value: 'rejected' },
-];
-
-export function PrescriptionsPage({ notify, initialSearch = '' }: { notify: (message: string, tone?: 'success' | 'error') => void; initialSearch?: string }) {
-  const [data, setData] = useState<PrescriptionListResponse | null>(null);
-  const [search, setSearch] = useState(initialSearch);
-  const [status, setStatus] = useState('');
-  const [preview, setPreview] = useState<Prescription | null>(null);
-  const [rejecting, setRejecting] = useState<Prescription | null>(null);
-  const [notes, setNotes] = useState('');
-  const [isLoading, setLoading] = useState(true);
-
-  const load = async () => {
-    setLoading(true);
-    try {
-      const response = await getPrescriptions({ search, status });
-      setData(response);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Unable to load prescriptions', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    const id = window.setTimeout(load, 250);
-    return () => window.clearTimeout(id);
-  }, [search, status]);
-
-  const approve = async (prescription: Prescription) => {
-    try {
-      const response = await approvePrescription(prescription.id);
-      notify(response.message);
-      load();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Unable to approve prescription', 'error');
-    }
-  };
-
-  const submitReject = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!rejecting) return;
-    try {
-      const response = await rejectPrescription(rejecting.id, notes);
-      notify(response.message);
-      setRejecting(null);
-      setNotes('');
-      load();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Unable to reject prescription', 'error');
-    }
-  };
-
+export function PrescriptionsPage(props: PageProps) {
+  const [search, setSearch] = useState(props.search), [status, setStatus] = useState(''), [open, setOpen] = useState<number | null>(null);
+  const { data, error, reload } = useLoad(() => get<{ prescriptions: Prescription[]; counts: Record<string, number> }>('/prescriptions', { search, status }), `${search}|${status}`, 200);
   return (
-    <>
-      <section className="card">
-        <div className="modal-header">
-          <div>
-            <h2>Prescription Review</h2>
-            <p className="card-subtitle">Review and validate patient prescription submissions</p>
-          </div>
+    <section className="card">
+      <div className="toolbar"><input className="input search-input" type="search" aria-label="Search prescriptions" placeholder="RX number, name or email" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <Tabs value={status} onChange={setStatus} options={[['', 'All'], ['pending', 'To review', data?.counts.pending], ['approved', 'Approved', data?.counts.approved], ['rejected', 'Rejected', data?.counts.rejected]]} /></div>
+      {error ? <div className="error-box">{error}</div> : null}
+      {!data ? <Loading /> : !data.prescriptions.length ? <Empty title="No prescriptions here" /> : (
+        <div className="list-stack">{data.prescriptions.map((p) => (
+          <article className="rx-card" key={p.id}><div className="modal-header" style={{ marginBottom: 0 }}>
+            <div><strong>{p.trackingId}</strong> <RxBadge status={p.status} /><p className="card-subtitle flush" style={{ marginTop: 6 }}>{p.patientName} · sent {time(p.createdAt)}{p.reviewedBy ? ` · reviewed by ${p.reviewedBy}` : ''}{p.status === 'approved' && p.validUntil ? ` · valid until ${day(p.validUntil)}` : ''}</p>{p.reviewNotes ? <p className="description">{p.reviewNotes}</p> : null}</div>
+            <button className={p.status === 'pending' ? 'primary-button' : 'ghost-button'} type="button" onClick={() => setOpen(p.id)}>{p.status === 'pending' ? 'Review' : 'Open'}</button></div></article>))}</div>
+      )}
+      {open ? <Review id={open} {...props} onClose={() => { setOpen(null); reload(); }} /> : null}
+    </section>
+  );
+}
+type Line = { medicineId: number; quantity: number; directions: string };
+type Reading = { readable: boolean; note: string; doctorName: string; patientName: string; issuedOn: string; medicines: { name: string; strength: string; directions: string; quantity: string; sure: boolean; medicineId: number | null; catalogueName: string | null }[] };
+type Detail = { prescription: Prescription; items: Cover[]; wanted: { medicineId: number; name: string; quantity: number }[]; defaultDays: number; medicines: { id: number; name: string; rx: boolean }[] };
+
+function Review({ id, notify, staff, readingOn, onClose }: PageProps & { id: number; onClose: () => void }) {
+  const { data, error } = useLoad(() => get<Detail>(`/prescriptions/${id}`), String(id));
+  const [picture, setPicture] = useState<{ url: string; type: string } | null>(null), [pictureError, setPictureError] = useState('');
+  const [lines, setLines] = useState<Line[] | null>(null), [doctor, setDoctor] = useState(''), [until, setUntil] = useState(''), [notes, setNotes] = useState(''), [reading, setReading] = useState<Reading | null>(null);
+  const mayDecide = staff.role !== 'Assistant';
+  useEffect(() => {
+    let url = '', current = true;
+    file(`/prescriptions/${id}/file`).then((blob) => { if (!current) return; url = URL.createObjectURL(blob); setPicture({ url, type: blob.type }); }).catch((e) => current && setPictureError(errorText(e)));
+    return () => { current = false; if (url) URL.revokeObjectURL(url); };
+  }, [id]);
+  useEffect(() => {
+    if (!data || lines) return;
+    setLines(data.items.length ? data.items.map((i) => ({ medicineId: i.medicineId, quantity: i.allowed, directions: i.directions })) : [{ medicineId: 0, quantity: 1, directions: '' }]);
+    setDoctor(data.prescription.doctorName); setNotes(data.prescription.reviewNotes); setUntil(data.prescription.validUntil || inDays(data.defaultDays));
+  }, [data, lines]);
+  if (!data || !lines) return <Modal title="Prescription" onClose={onClose}>{error ? <div className="error-box">{error}</div> : <Loading />}</Modal>;
+  const p = data.prescription, set = (i: number, change: Partial<Line>) => setLines(lines.map((l, n) => (n === i ? { ...l, ...change } : l)));
+  const add = (medicineId = 0, directions = '') => setLines([...lines.filter((l) => l.medicineId || !medicineId), { medicineId, quantity: 1, directions }]);
+  const finish = async (run: () => Promise<{ message: string }>) => { try { notify((await run()).message); onClose(); } catch (e) { notify(errorText(e), 'error'); } };
+  return (
+    <Modal wide title={`${p.trackingId} · ${p.patientName}`} subtitle={`${p.patientEmail}${p.accountName && p.accountName !== p.patientName ? ` · account of ${p.accountName}` : ''} · sent ${time(p.createdAt)}`} onClose={onClose}>
+      <div className="rx-review">
+        <div>
+          {pictureError ? <div className="preview-box">{pictureError}</div> : !picture ? <Loading /> : picture.type === 'application/pdf' ? <iframe className="rx-file" src={picture.url} title="Prescription" /> : <img className="rx-file" src={picture.url} alt="Prescription" />}
+          {picture ? <p style={{ marginBottom: 0 }}><a className="link" href={picture.url} target="_blank" rel="noreferrer">Open in a new tab</a></p> : null}
         </div>
-        <div className="toolbar">
-          <input className="input search-input" placeholder="Search by patient name, email, or Rx ID..." value={search} onChange={(event) => setSearch(event.target.value)} />
-          <div className="filter-tabs">
-            {statusOptions.map((option) => (
-              <button key={option.label} className={`tab-button ${status === option.value ? 'active' : ''}`} type="button" onClick={() => setStatus(option.value)}>
-                {option.label}
-              </button>
-            ))}
-          </div>
+        <div className="form-grid" style={{ alignContent: 'start' }}>
+          <div><RxBadge status={p.status} /></div>
+          {p.allergies ? <div className="notice danger"><strong>Allergies in the profile:</strong> {p.allergies}</div> : null}
+          {p.patientSays ? <div className="notice"><strong>The patient wrote:</strong> {p.patientSays}</div> : null}
+          {data.wanted.length ? <div className="notice warning"><strong>Open orders need:</strong> {data.wanted.map((w) => `${w.name} × ${w.quantity}`).join(', ')}</div> : null}
+          {reading ? <div className="notice"><strong>Automatic reading – check every line against the paper</strong>{reading.readable ? null : <p>The picture is hard to read.</p>}{reading.note ? <p>{reading.note}</p> : null}
+            <ul>{reading.medicines.map((m, i) => <li key={i}>{[m.name, m.strength, m.directions, m.quantity].filter(Boolean).join(' · ')}{m.sure ? '' : ' (unsure)'} {m.medicineId && !lines.some((l) => l.medicineId === m.medicineId) ? <button type="button" className="link" onClick={() => add(m.medicineId!, m.directions)}>Add {m.catalogueName}</button> : null}</li>)}</ul></div> : null}
+          <div><h3 style={{ margin: '0 0 4px' }}>What the paper covers</h3><p className="card-subtitle flush">Packs in total, for all orders until the last valid day.</p></div>
+          {lines.map((line, i) => (
+            <div className="rx-line" key={i}>
+              <select className="select" aria-label="Medicine" value={line.medicineId} disabled={!mayDecide} onChange={(e) => set(i, { medicineId: Number(e.target.value) })}><option value={0}>Choose…</option>{data.medicines.map((m) => <option key={m.id} value={m.id}>{m.name}{m.rx ? ' (Rx)' : ''}</option>)}</select>
+              <input className="input" aria-label="Packs" type="number" min={1} max={500} value={line.quantity} disabled={!mayDecide} onChange={(e) => set(i, { quantity: Number(e.target.value) })} />
+              <input className="input" aria-label="Directions" placeholder="1-0-1 after meals" maxLength={200} value={line.directions} disabled={!mayDecide} onChange={(e) => set(i, { directions: e.target.value })} />
+              {mayDecide ? <button className="icon-button" type="button" aria-label="Remove line" onClick={() => setLines(lines.filter((_, n) => n !== i))}><Trash2 size={16} /></button> : null}
+            </div>
+          ))}
+          {mayDecide ? <>
+            <div className="row-actions"><button className="ghost-button" type="button" onClick={() => add()}><Plus size={14} /> Add a medicine</button>
+              {readingOn && picture ? <Action className="ghost-button" run={async () => { try { setReading(await post<Reading>(`/prescriptions/${id}/read`)); } catch (e) { notify(errorText(e), 'error'); } }}>Read automatically</Action> : null}</div>
+            <div className="form-grid two"><Field label="Doctor"><input className="input" value={doctor} maxLength={150} onChange={(e) => setDoctor(e.target.value)} /></Field><Field label="Valid until"><input className="input" type="date" value={until} onChange={(e) => setUntil(e.target.value)} /></Field></div>
+            <Field label="Note to the patient" hint="Required when you reject"><textarea className="textarea" style={{ minHeight: 70 }} value={notes} maxLength={500} onChange={(e) => setNotes(e.target.value)} /></Field>
+            <div className="modal-actions"><Action className="danger-button" disabled={!notes.trim()} run={() => finish(() => patch(`/prescriptions/${id}/reject`, { notes }))}>Reject</Action>
+              <Action disabled={!lines.length || lines.some((l) => !l.medicineId || l.quantity < 1)} run={() => finish(() => patch(`/prescriptions/${id}/approve`, { items: lines, doctorName: doctor, validUntil: until, notes }))}>{p.status === 'approved' ? 'Save changes' : 'Approve'}</Action></div>
+          </> : <div className="notice">Only a pharmacist can approve or reject a prescription.</div>}
         </div>
-        {data ? (
-          <div className="page-tabs" style={{ marginBottom: 18 }}>
-            <span className="badge neutral">All ({data.stats.total})</span>
-            <span className="badge warning">Pending ({data.stats.pending})</span>
-            <span className="badge success">Approved ({data.stats.approved})</span>
-            <span className="badge danger">Rejected ({data.stats.rejected})</span>
-          </div>
-        ) : null}
-
-        {isLoading ? <LoadingState label="Loading prescriptions..." /> : (
-          <div className="list-stack">
-            {data?.prescriptions.length === 0 ? <div className="empty-state"><h3>No prescriptions found</h3><p>Try adjusting your filters.</p></div> : null}
-            {data?.prescriptions.map((rx) => (
-              <article className="rx-card" key={rx.id}>
-                <div className="modal-header" style={{ marginBottom: 0 }}>
-                  <div>
-                    <strong>{rx.trackingId}</strong> {prescriptionBadge(rx.status)}
-                    <p className="card-subtitle">{rx.documentKind} · {rx.patientName} ({rx.patientEmail}) · Submitted: {formatDate(rx.createdAt)}</p>
-                  </div>
-                  <div className="row-actions">
-                    <button className="ghost-button" type="button" onClick={() => setPreview(rx)}>View Document Preview</button>
-                    {rx.status === 'pending' ? (
-                      <>
-                        <button className="danger-button" type="button" onClick={() => setRejecting(rx)}>Reject</button>
-                        <button className="primary-button" type="button" onClick={() => approve(rx)}>Approve</button>
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-                <div>
-                  <p className="card-subtitle">Prescribed medicines</p>
-                  <strong>{rx.medicines}</strong>
-                </div>
-                {rx.reviewNotes ? <p className="description">{rx.reviewNotes}</p> : null}
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {preview ? (
-        <Modal title="Document Preview" subtitle={preview.fileName} onClose={() => setPreview(null)}>
-          <div style={{ display: 'grid', gap: 16 }}>
-            <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', color: 'var(--muted)', fontSize: 13 }}>
-              <span><strong>Patient:</strong> {preview.patientName}</span>
-              <span><strong>Email:</strong> {preview.patientEmail}</span>
-              <span><strong>Submitted:</strong> {formatDate(preview.createdAt)}</span>
-              <span><strong>Type:</strong> {preview.documentKind}</span>
-            </div>
-
-            {preview.storageUrl ? (
-              <>
-                {preview.fileType.includes('pdf') ? (
-                  <iframe
-                    src={preview.storageUrl}
-                    title={preview.fileName}
-                    style={{ width: '100%', height: 520, border: '1px solid var(--border-soft)', borderRadius: 14 }}
-                  />
-                ) : (
-                  <img
-                    src={preview.storageUrl}
-                    alt={preview.fileName}
-                    style={{ width: '100%', maxHeight: 520, objectFit: 'contain', borderRadius: 14, border: '1px solid var(--border-soft)', background: 'var(--surface-muted)' }}
-                  />
-                )}
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <a className="ghost-button" href={preview.storageUrl} target="_blank" rel="noreferrer">
-                    Open in new tab ↗
-                  </a>
-                </div>
-              </>
-            ) : (
-              <div className="preview-box">
-                <div>
-                  <p style={{ margin: '0 0 8px', fontWeight: 700 }}>No file available</p>
-                  <p style={{ margin: 0, fontSize: 13 }}>This prescription was submitted without a file upload.</p>
-                </div>
-              </div>
-            )}
-          </div>
-        </Modal>
-      ) : null}
-
-      {rejecting ? (
-        <Modal title={`Reject ${rejecting.trackingId}`} subtitle="Record the reason so the patient can resubmit correctly." onClose={() => setRejecting(null)}>
-          <form className="form-grid" onSubmit={submitReject}>
-            <div className="field">
-              <label>Rejection Notes *</label>
-              <textarea className="textarea" required value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Example: Prescription is illegible; signature not visible." />
-            </div>
-            <div className="modal-actions">
-              <button className="ghost-button" type="button" onClick={() => setRejecting(null)}>Cancel</button>
-              <button className="danger-button" type="submit">Reject Prescription</button>
-            </div>
-          </form>
-        </Modal>
-      ) : null}
-    </>
+      </div>
+    </Modal>
   );
 }

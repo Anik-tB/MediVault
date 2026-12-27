@@ -1,56 +1,25 @@
-import { DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import 'react-native-reanimated';
+import { ActivityIndicator, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Palette } from '@/constants/theme';
-import { AuthProvider } from '@/hooks/use-auth';
-import { NotificationsProvider } from '@/hooks/use-notifications';
+import { AppProvider, useApp } from '@/lib/app';
+import { T } from '@/lib/ui';
 
-export default function RootLayout() {
-  const theme = {
-    ...DefaultTheme,
-    colors: {
-      ...DefaultTheme.colors,
-      background: Palette.background,
-      border: Palette.border,
-      card: Palette.background,
-      primary: Palette.primary,
-      text: Palette.text,
-    },
-  };
-
+function Screens() {
+  const { ready, signedIn, c, isDark, toast } = useApp(), bottom = useSafeAreaInsets().bottom;
+  if (!ready) return <View style={{ flex: 1, justifyContent: 'center', backgroundColor: c.bg }}><ActivityIndicator size="large" color={c.primary} /></View>;
   return (
-    <AuthProvider>
-      <NotificationsProvider>
-        <ThemeProvider value={theme}>
-          <Stack
-            screenOptions={{
-              animation: 'fade',
-              contentStyle: { backgroundColor: Palette.background },
-              headerShown: false,
-            }}>
-            <Stack.Screen name="index" />
-            <Stack.Screen name="login/index" />
-            <Stack.Screen name="dashboard/index" />
-            <Stack.Screen name="search_medicine/index" />
-            <Stack.Screen name="cart/index" />
-            <Stack.Screen name="notifications/index" />
-            <Stack.Screen name="orders/index" />
-            <Stack.Screen name="prescriptions/index" />
-            <Stack.Screen name="prescriptions/preview" />
-            <Stack.Screen name="prescriptions/success" />
-            <Stack.Screen name="profile/index" />
-            <Stack.Screen name="settings/index" />
-            <Stack.Screen name="settings/appearance" />
-            <Stack.Screen name="settings/notifications" />
-            <Stack.Screen name="settings/security" />
-            <Stack.Screen name="sign-up/index" />
-            <Stack.Screen name="sign-up/security" />
-          </Stack>
-          <StatusBar style="dark" />
-        </ThemeProvider>
-      </NotificationsProvider>
-    </AuthProvider>
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }}>
+        <Stack.Protected guard={signedIn}><Stack.Screen name="(tabs)" /><Stack.Screen name="notifications" /><Stack.Screen name="profile" /></Stack.Protected>
+        <Stack.Protected guard={!signedIn}><Stack.Screen name="login" /></Stack.Protected>
+      </Stack>
+      {toast ? <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: 84 + bottom, alignItems: 'center' }}><View accessibilityLiveRegion="polite" style={{ backgroundColor: toast.bad ? c.danger : c.text, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12, maxWidth: 520 }}><T color={c.card} bold>{toast.text}</T></View></View> : null}
+    </View>
   );
+}
+export default function Layout() {
+  return <SafeAreaProvider><AppProvider><Screens /></AppProvider></SafeAreaProvider>;
 }

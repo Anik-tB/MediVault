@@ -1,193 +1,32 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
-import { createInteraction, deleteInteraction, getInteractions, updateInteraction } from '../services/api';
-import type { InteractionListResponse, InteractionPayload, InteractionRule } from '../types';
-import { LoadingState, Modal, severityBadge } from '../components/ui';
+import { useState, type FormEvent } from 'react';
+import type { PageProps } from '../App';
+import { del, errorText, get, patch, post } from '../api';
+import type { Rule } from '../types';
+import { Action, Empty, Field, Loading, Modal, SeverityBadge, Tabs, useLoad } from '../ui';
 
-const emptyForm: InteractionPayload = {
-  medicineAId: 0,
-  medicineBId: 0,
-  severity: 'mild',
-  clinicalDescription: '',
-};
-
-export function InteractionsPage({ notify }: { notify: (message: string, tone?: 'success' | 'error') => void }) {
-  const [data, setData] = useState<InteractionListResponse | null>(null);
-  const [search, setSearch] = useState('');
-  const [severity, setSeverity] = useState('');
-  const [editing, setEditing] = useState<InteractionRule | null>(null);
-  const [isCreating, setCreating] = useState(false);
-  const [form, setForm] = useState<InteractionPayload>(emptyForm);
-  const [isLoading, setLoading] = useState(true);
-
-  const load = async () => {
-    setLoading(true);
-    try {
-      const response = await getInteractions({ search, severity });
-      setData(response);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Unable to load interactions', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    const id = window.setTimeout(load, 250);
-    return () => window.clearTimeout(id);
-  }, [search, severity]);
-
-  const openCreate = () => {
-    setCreating(true);
-    setEditing(null);
-    setForm({ ...emptyForm, medicineAId: data?.medicines[0]?.id || 0, medicineBId: data?.medicines[1]?.id || 0 });
-  };
-
-  const openEdit = (rule: InteractionRule) => {
-    setCreating(false);
-    setEditing(rule);
-    setForm({
-      medicineAId: rule.medicineAId,
-      medicineBId: rule.medicineBId,
-      severity: rule.severity,
-      clinicalDescription: rule.clinicalDescription,
-    });
-  };
-
-  const closeModal = () => {
-    setCreating(false);
-    setEditing(null);
-  };
-
+export function InteractionsPage({ notify, staff }: PageProps) {
+  const [search, setSearch] = useState(''), [severity, setSeverity] = useState(''), [edit, setEdit] = useState<Rule | 'new' | null>(null), [error, setError] = useState('');
+  const { data, error: failed, reload } = useLoad(() => get<{ interactions: Rule[]; medicines: { id: number; name: string }[] }>('/interactions', { search, severity }), `${search}|${severity}`, 200);
+  const may = staff.role !== 'Assistant', rule = edit === 'new' ? null : edit;
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    try {
-      const response = editing
-        ? await updateInteraction(editing.id, form)
-        : await createInteraction(form);
-      notify(response.message);
-      closeModal();
-      load();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Unable to save interaction rule', 'error');
-    }
+    const f = new FormData(event.currentTarget), body = { medicineAId: Number(f.get('a')), medicineBId: Number(f.get('b')), severity: f.get('severity'), clinicalDescription: f.get('text') };
+    try { notify((rule ? await patch(`/interactions/${rule.id}`, body) : await post('/interactions', body)).message); setEdit(null); reload(); } catch (e) { setError(errorText(e)); }
   };
-
-  const remove = async (rule: InteractionRule) => {
-    if (!window.confirm(`Delete interaction rule for ${rule.medicineAName} and ${rule.medicineBName}?`)) return;
-    try {
-      const response = await deleteInteraction(rule.id);
-      notify(response.message);
-      load();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Unable to delete interaction rule', 'error');
-    }
-  };
-
-  const modalOpen = isCreating || Boolean(editing);
-
   return (
-    <>
-      <section className="card">
-        <div className="modal-header">
-          <div>
-            <h2>Drug Interactions</h2>
-            <p className="card-subtitle">Manage medicine conflict rules to protect patient safety</p>
-          </div>
-          <button className="primary-button" type="button" onClick={openCreate}>Add Interaction Rule</button>
-        </div>
-
-        <div className="card compact" style={{ marginBottom: 18 }}>
-          <strong>Clinical Safety System</strong>
-          <p className="card-subtitle">Drug interaction rules are automatically enforced during patient checkout. Severe interactions will block the reservation until resolved.</p>
-        </div>
-
-        <div className="toolbar">
-          <input className="input search-input" placeholder="Search by medicine name or description..." value={search} onChange={(event) => setSearch(event.target.value)} />
-          <div className="filter-tabs">
-            <button className={`tab-button ${severity === '' ? 'active' : ''}`} type="button" onClick={() => setSeverity('')}>All</button>
-            <button className={`tab-button ${severity === 'mild' ? 'active' : ''}`} type="button" onClick={() => setSeverity('mild')}>Mild</button>
-            <button className={`tab-button ${severity === 'moderate' ? 'active' : ''}`} type="button" onClick={() => setSeverity('moderate')}>Moderate</button>
-            <button className={`tab-button ${severity === 'severe' ? 'active' : ''}`} type="button" onClick={() => setSeverity('severe')}>Severe</button>
-          </div>
-        </div>
-
-        {data ? (
-          <div className="page-tabs" style={{ marginBottom: 18 }}>
-            <span className="badge neutral">{data.stats.total} total</span>
-            <span className="badge success">{data.stats.mild} mild</span>
-            <span className="badge warning">{data.stats.moderate} moderate</span>
-            <span className="badge danger">{data.stats.severe} severe</span>
-          </div>
-        ) : null}
-
-        {isLoading ? <LoadingState label="Loading interaction rules..." /> : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Interaction Pair</th>
-                  <th>Severity</th>
-                  <th>Clinical Description</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data?.interactions.map((rule) => (
-                  <tr key={rule.id}>
-                    <td><strong>{rule.medicineAName}</strong><br /><strong>{rule.medicineBName}</strong></td>
-                    <td>{severityBadge(rule.severity)}</td>
-                    <td><p className="description">{rule.clinicalDescription}</p></td>
-                    <td>
-                      <div className="row-actions">
-                        <button className="ghost-button" type="button" onClick={() => openEdit(rule)}>Edit</button>
-                        <button className="danger-button" type="button" onClick={() => remove(rule)}>Delete</button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {modalOpen ? (
-        <Modal title={editing ? 'Edit Interaction Rule' : 'Add Interaction Rule'} subtitle="Define which medicine combination is clinically unsafe." onClose={closeModal}>
-          <form className="form-grid" onSubmit={submit}>
-            <div className="form-grid two">
-              <div className="field">
-                <label>Medicine A *</label>
-                <select className="select" value={form.medicineAId} onChange={(event) => setForm((current) => ({ ...current, medicineAId: Number(event.target.value) }))}>
-                  {data?.medicines.map((medicine) => <option key={medicine.id} value={medicine.id}>{medicine.name}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label>Medicine B *</label>
-                <select className="select" value={form.medicineBId} onChange={(event) => setForm((current) => ({ ...current, medicineBId: Number(event.target.value) }))}>
-                  {data?.medicines.map((medicine) => <option key={medicine.id} value={medicine.id}>{medicine.name}</option>)}
-                </select>
-              </div>
-            </div>
-            <div className="field">
-              <label>Severity Level *</label>
-              <select className="select" value={form.severity} onChange={(event) => setForm((current) => ({ ...current, severity: event.target.value as InteractionPayload['severity'] }))}>
-                <option value="mild">Mild</option>
-                <option value="moderate">Moderate</option>
-                <option value="severe">Severe</option>
-              </select>
-            </div>
-            <div className="field">
-              <label>Clinical Description *</label>
-              <textarea className="textarea" required value={form.clinicalDescription} onChange={(event) => setForm((current) => ({ ...current, clinicalDescription: event.target.value }))} placeholder="Describe the clinical interaction and its effects on the patient..." />
-            </div>
-            <div className="modal-actions">
-              <button className="ghost-button" type="button" onClick={closeModal}>Cancel</button>
-              <button className="primary-button" type="submit">Save Rule</button>
-            </div>
-          </form>
-        </Modal>
-      ) : null}
-    </>
+    <section className="card">
+      <div className="notice" style={{ marginBottom: 18 }}>A rule counts for every medicine with the same substance, in both directions. <strong>Severe</strong> stops an order; the others must be read and confirmed by the patient, and you see them on the order.</div>
+      <div className="toolbar"><input className="input search-input" type="search" aria-label="Search rules" placeholder="Medicine or text" value={search} onChange={(e) => setSearch(e.target.value)} /><Tabs value={severity} onChange={setSeverity} options={[['', 'All'], ['severe', 'Severe'], ['moderate', 'Moderate'], ['mild', 'Mild']]} />{may ? <button className="primary-button" type="button" onClick={() => { setError(''); setEdit('new'); }}>Add a rule</button> : null}</div>
+      {failed ? <div className="error-box">{failed}</div> : null}
+      {!data ? <Loading /> : !data.interactions.length ? <Empty title="No rules here" /> : <div className="list-stack">{data.interactions.map((r) => (
+        <article className="interaction-row" key={r.id}><div className="modal-header" style={{ margin: 0 }}><div><strong>{r.medicineAName} + {r.medicineBName}</strong> <SeverityBadge severity={r.severity} /><p className="description" style={{ maxWidth: 720, marginBottom: 0 }}>{r.clinicalDescription}</p></div>
+          {may ? <div className="row-actions"><button className="ghost-button" type="button" onClick={() => { setError(''); setEdit(r); }}>Edit</button><Action className="danger-button" run={async () => { if (!confirm(`Delete the rule for ${r.medicineAName} and ${r.medicineBName}?`)) return; try { notify((await del(`/interactions/${r.id}`)).message); reload(); } catch (e) { notify(errorText(e), 'error'); } }}>Delete</Action></div> : null}</div></article>))}</div>}
+      {edit && data ? <Modal title={rule ? 'Edit the rule' : 'Add a rule'} onClose={() => setEdit(null)}><form className="form-grid" onSubmit={submit}>
+        {error ? <div className="error-box" role="alert">{error}</div> : null}
+        <div className="form-grid two">{(['a', 'b'] as const).map((k) => <Field key={k} label={k === 'a' ? 'First medicine' : 'Second medicine'}><select className="select" name={k} required defaultValue={rule ? (k === 'a' ? rule.medicineAId : rule.medicineBId) : ''}><option value="" disabled>Choose…</option>{data.medicines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>)}</div>
+        <Field label="Severity"><select className="select" name="severity" defaultValue={rule?.severity ?? 'moderate'}><option value="severe">Severe – stops the order</option><option value="moderate">Moderate – must be confirmed</option><option value="mild">Mild – must be confirmed</option></select></Field>
+        <Field label="What can happen, in plain words" hint="The patient reads this"><textarea className="textarea" name="text" required maxLength={2000} defaultValue={rule?.clinicalDescription} /></Field>
+        <div className="modal-actions"><button className="ghost-button" type="button" onClick={() => setEdit(null)}>Back</button><button className="primary-button">Save</button></div></form></Modal> : null}
+    </section>
   );
 }
