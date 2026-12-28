@@ -25,7 +25,7 @@ export default function Medicines() {
     <Screen title="Medicines" pull={pull} refreshing={refreshing}>
       <Input label="Search" placeholder="Name, substance or illness" value={typed} onChangeText={setTyped} autoCorrect={false} returnKeyType="search" />
       {data ? <Chips label="Category" value={category} onChange={setCategory} options={['All', ...data.categories].map((x) => [x, x] as const)} /> : null}
-      {!data ? <Waiting error={error} retry={reload} /> : !data.medicines.length ? <Empty icon="search" title="Nothing found" text="Try another word, or ask the pharmacy." /> : data.medicines.map((m) => (
+      {!data ? <Waiting error={error} retry={reload} /> : !data.medicines.length ? <Empty icon="search" title="Nothing found" text="Try another word, or ask the pharmacy.">{typed || category !== 'All' ? <Row><Button kind="plain" icon="x" title="Clear the search" onPress={() => { setTyped(''); setCategory('All'); }} /></Row> : null}</Empty> : data.medicines.map((m) => (
         <Card key={m.id} onPress={() => { setOpen(m); setN(1); }} label={m.name}>
           <Row style={{ alignItems: 'flex-start' }}><View style={{ flex: 1, gap: 2 }}><T size={16} bold>{m.name}</T><T size={13} soft>{[m.category, m.packSize].filter(Boolean).join(' · ')}</T></View><T size={16} bold>{taka(m.price)}</T></Row>
           <Row style={{ flexWrap: 'wrap', gap: 6 }}>{m.rx ? <Badge text="Prescription" tone="info" /> : null}{m.availability === 'out' ? <Badge text="Out of stock" tone="danger" /> : m.availability === 'few' ? <Badge text={`Only ${m.left} left`} tone="warn" /> : <Badge text="In stock" tone="good" />}</Row>
